@@ -16,6 +16,8 @@ The data comes from an experiment with a randomized complete block factorial spl
 - Sub-plots (columns within each whole plot) were randomly assigned a management practice.
 - Sub-sub-plots (field location within each sub-plot) were randomly assigned a rice variety.
 
+![Yield Across Experiment Field Labeled with Treatments](yield-heatmap.png)
+
 **Data Dictionary:**
 
 - `rep`: Block / Replication (Factor with levels R1, R2, or R3)
@@ -61,5 +63,6 @@ A reduced model with blocks as a fixed effect and no sub-plot random effect was 
 
 2. The "Intensive" management practice produces significantly higher yields for all 3 varieties of rice. Yield increases significantly between each increase in management level. The size of the average yield difference should be compared to the difference in labor and material costs to determine the optimal management practice.
 
+![Rice Yield by Management Practice and Variety](mgmt.png)
 
 3. For all 3 varieties, the best combination of fertilizer nitrogen level and management practice is "Intensive" management and either 140 or 110 kg/ha of nitrogen. 
