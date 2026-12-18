@@ -57,6 +57,7 @@ A reduced model with blocks as a fixed effect and no sub-plot random effect was 
 
 1. Nitrogen levels 80, 110, and 140 produce the highest yields for each rice variety, and are not significantly different from each other. If there are no other drawbacks to choosing a fertilizer with a higher nitrogen level (such as cost), then 140 kg/ha is optimal for rice varieties 2 and 3, and 80 kg/ha is optimal for variety 1. If we wish to choose the lowest nitrogen level that produces a significantly higher yield, then 80 kg/ha is optimal for all 3 varieties.
 
+![Rice Yield by Fertilizer and Variety](nitro-gen.png)
 
 2. The "Intensive" management practice produces significantly higher yields for all 3 varieties of rice. Yield increases significantly between each increase in management level. The size of the average yield difference should be compared to the difference in labor and material costs to determine the optimal management practice.
 
