@@ -7,7 +7,7 @@
 **Access:** Use the `gomez.splitsplit` dataset found in the R package `agridat`
 
 ### Data Structure
-
+ 
 **Experimental Design:**
 
 The data comes from an experiment with a randomized complete block factorial split-split-plot design.
