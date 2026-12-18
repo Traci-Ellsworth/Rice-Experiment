@@ -1,0 +1,676 @@
+# Rice Yield Experiment
+## Description
+Grain yield of three varieties of rice grown in a split-split plot arrangement with 3 reps, nitrogen level as the main plot, management practice as the sub-plot, and rice variety as the sub-sub plot.
+
+## Data
+
+135 observations on the following 7 variables.
+*rep* = block (section of the experimental field), 3 levels
+*col* = column position in the field
+*row* = row position in the field
+*nitro* = nitrogen fertilizer level, in kilograms/hectare, 5 levels
+*management* = plot management, 3 levels
+*gen* = genotype/variety of rice, 3 levels
+*yield* = yield
+
+### Source
+Gomez, K.A. and Gomez, A.A.. 1984, Statistical Procedures for Agricultural Research. Wiley-Interscience. Page 143.
+
+### References
+H. P. Piepho, R. N. Edmondson. (2018). A tutorial on the statistical analysis of factorial experiments with qualitative and quantitative treatment factor levels. Jour Agronomy and Crop Science, 8, 1-27. https://doi.org/10.1111/jac.12267
+
+
+# Setup
+
+```{r setup}
+# Load required packages -------------------------------------------------------
+packages <- c("dplyr", "ggplot2", "patchwork", "car", "agridat", "agricolae", 
+              "lme4", "lmtest", "emmeans", "mvtnorm")
+invisible(lapply(packages, library, character.only = TRUE))
+
+# Load data --------------------------------------------------------------------
+data('gomez.splitsplit')
+df <- gomez.splitsplit
+
+# Inspect data structure -------------------------------------------------------
+dim(df)
+sum(is.na(df))
+str(df)
+summary(df)
+
+# Modify Variables -------------------------------------------------------------
+# fertilizer levels as factors
+df$nitro <- as.factor(df$nitro) 
+
+# recode management levels
+df <- df %>% mutate(
+  management = management %>% recode_values(
+    "Minimum" ~ 1,
+    "Optimum" ~ 2,
+    "Intensive" ~ 3
+  ),
+  management = factor(management))
+
+# row.col unique field location
+df$location <- with(df, interaction(row,col))  
+
+# fertilizer level * management practice * rice variety combination
+df$tmt <- with(df, interaction(nitro, management, gen))  
+
+# treatment means and block means
+df <- df %>% group_by(tmt) %>% mutate(tmt.mean = mean(yield)) %>% ungroup()
+df <- df %>% group_by(rep) %>% mutate(block.mean = mean(yield)) %>% ungroup()
+```
+
+
+# Exploratory Analysis
+
+```{r eda}
+cat("\n ----- Yield by Block ----- \n")
+df %>% group_by(rep) %>% summarize(mean=mean(yield))
+
+cat("\n ----- Yield by Rice Variety ----- \n")
+df %>% group_by(gen) %>% summarize(mean=mean(yield))
+
+cat("\n ----- Yield by Fertilizer Level ----- \n")
+df %>% group_by(nitro) %>% summarize(mean=mean(yield))
+
+cat("\n ----- Yield by Management Practice ----- \n")
+df %>% group_by(management) %>% summarize(mean=mean(yield))
+
+cat("\n ----- Yield by Fertilizer Level & Management Practice ----- \n")
+df2 <- df %>% group_by(nitro, management) %>% summarize(mean=mean(yield))
+cat("\n Highest Yield: \n")
+df2 %>% arrange(desc(mean)) %>% head(5)
+cat("\n Lowest Yield: \n")
+df2 %>% arrange(mean) %>% head(5)
+
+
+
+# yield histogram + density curve ----------------------------------------------
+ggplot(df, aes(x=yield, y=after_stat(density))) + 
+  geom_histogram(bins=20, color="black", fill="gray95") + 
+  geom_density(color="slateblue", linewidth=1) +
+  geom_vline(aes(xintercept = median(yield)), 
+             color="firebrick", linewidth=1, linetype="dashed") +
+  labs(x="Yield", y="Density", title="Distribution of Rice Yields") +
+  theme_minimal()
+
+
+# field heatmap ----------------------------------------------------------------
+df$label <- paste0(df$nitro,"-", df$management, "\n", df$gen)
+ggplot(df, aes(x = row, y = col, fill = yield)) +
+  geom_tile(color = "white", linewidth = 1) +
+  # Outline Blocks (Bold Black)
+  geom_rect(
+    data = data.frame(
+      ymin = c(0.5, 3.5, 6.5),
+      ymax = c(3.5, 6.5, 9.5),
+      xmin = 0.5,
+      xmax = 15.5
+    ),
+    aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax),
+    inherit.aes = FALSE,
+    fill = NA,
+    color = "black",
+    linewidth = 1.2
+  ) +
+  # Outline Whole Plots (Dashed Gray)
+  geom_rect(
+    data = data.frame(
+      xmin = c(0.5, 3.5, 6.5, 9.5, 12.5),
+      xmax = c(3.5, 6.5, 9.5, 12.5, 15.5),
+      ymin = 0.5,
+      ymax = 9.5
+    ),
+    aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax),
+    inherit.aes = FALSE,
+    fill = NA,
+    color = "gray50",
+    linewidth = 1.5,
+    linetype = "dashed"
+  ) +
+  # Label Locations with Treatment
+  geom_text(aes(label=label), lineheight = 1, size=2.5) +
+  # Color by Yield
+  scale_fill_viridis_c(name = "Yield", option = "plasma") +
+  scale_y_reverse() +   # plot row 1 at the top
+  coord_equal() +       # make each location square
+  labs(x = "Row", y = "Column", 
+       title = "Crop Yield Across Experimental Field") +
+  theme_minimal() + theme(panel.grid = element_blank())
+
+
+
+# yield by block, variety, fertilizer level, and management practice -----------
+
+# Block
+p1 <- ggplot(df, aes(x=rep, y=yield)) + geom_boxplot() +
+  stat_summary(aes(group=1), fun = mean, geom = "line", 
+               color="slateblue", linewidth=1) +
+  labs(x="Block", y="Average Yield", title="Yield by Block") + theme_minimal()
+
+# Variety
+p2 <- ggplot(df, aes(x=gen, y=yield)) + geom_boxplot() +
+  stat_summary(aes(group=1), fun = mean, geom = "line", 
+               color="goldenrod2", linewidth=1) +
+  labs(x="Rice Variety", y=NULL, title="Yield by Rice Variety") + theme_minimal()
+
+# Fertilizer
+p3 <- ggplot(df, aes(x=nitro, y=yield)) + geom_boxplot() +
+  stat_summary(aes(group=1), fun = mean, geom = "line", 
+               color="firebrick", linewidth=1) +
+  labs(x="Fertilizer Level", y="Average Yield", title="Yield by Fertilizer Level") + theme_minimal()
+
+# Management
+p4 <- ggplot(df, aes(x=management, y=yield)) + geom_boxplot() +
+  stat_summary(aes(group=1), fun = mean, geom = "line", 
+               color="forestgreen", linewidth=1) +
+  labs(x="Management Practice", y=NULL, title="Yield by Management Practice") + theme_minimal()
+
+(p1 | p2) / (p3 | p4)
+
+
+
+# Offset overlaps
+pd <- position_dodge(0.2)
+
+# 2-way Interactions (nitro, management, gen) ----------------------------------
+
+# Fertilizer x Management
+p1 <- ggplot(df, aes(x = nitro, y = yield, color = management, group = management)) +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2, position = pd) +
+  stat_summary(fun = mean, geom = "point", size = 3, position = pd) +
+  stat_summary(fun = mean, geom = "line", linetype = "dashed", position = pd) +
+  theme_minimal() + theme(legend.position = "bottom") +
+  labs(title = "Fertilizer x Management", x = "Fertilizer", 
+       y = "Average Yield", color = "Management")
+
+# Fertilizer x Variety
+p2 <- ggplot(df, aes(x = nitro, y = yield, color = gen, group = gen)) +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2, position = pd) +
+  stat_summary(fun = mean, geom = "point", size = 3, position = pd) +
+  stat_summary(fun = mean, geom = "line", linetype = "dashed", position = pd) +
+  theme_minimal() + theme(legend.position = "bottom") +
+  labs(title = "Fertilizer x Variety", x = "Fertilizer", 
+       y = NULL, color = "Variety")
+
+# Management x Variety
+p3 <- ggplot(df, aes(x = management, y = yield, color = gen, group = gen)) +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2, position = pd) +
+  stat_summary(fun = mean, geom = "point", size = 3, position = pd) +
+  stat_summary(fun = mean, geom = "line", linetype = "dashed", position = pd) +
+  theme_minimal() + theme(legend.position = "bottom") +
+  labs(title = "Management x Variety", x = "Management", 
+       y = NULL, color = "Variety")
+
+# Combine plots
+(p1 | p2 | p3) + plot_annotation(title = "Treatment 2-Way Interaction Effects")
+
+
+
+# 2-way (nitro, management, gen) x block ---------------------------------------
+
+# Fertilizer
+p1 <- ggplot(df, aes(x = nitro, y = yield, color = rep, group = rep)) +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2, position = pd) +
+  stat_summary(fun = mean, geom = "point", size = 3, position = pd) +
+  stat_summary(fun = mean, geom = "line", linetype = "dashed", position = pd) +
+  theme_minimal() + 
+  labs(title = "Fertilizer", x = NULL, y = "Average Yield", color = NULL)
+
+# Management
+p2 <- ggplot(df, aes(x = management, y = yield, color = rep, group = rep)) +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2, position = pd) +
+  stat_summary(fun = mean, geom = "point", size = 3, position = pd) +
+  stat_summary(fun = mean, geom = "line", linetype = "dashed", position = pd) +
+  theme_minimal() + 
+  labs(title = "Management Practice", x = NULL, y = NULL, color = NULL)
+
+# Variety
+p3 <- ggplot(df, aes(x = gen, y = yield, color = rep, group = rep)) +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2, position = pd) +
+  stat_summary(fun = mean, geom = "point", size = 3, position = pd) +
+  stat_summary(fun = mean, geom = "line", linetype = "dashed", position = pd) +
+  theme_minimal() + 
+  labs(title = "Rice Variety", x = NULL, y = NULL, color = NULL)
+
+# Combine plots
+(p1 | p2 | p3) + plot_annotation(title = "Main Effects by Block") +
+  plot_layout(guides = "collect") & theme(legend.position = "bottom")
+
+
+
+# 3-Way Interaction ------------------------------------------------------------
+
+ggplot(df, aes(x=nitro, y=yield, color=management, group=management)) +
+  stat_summary(fun=mean, geom="point", size=3, position=pd) +
+  stat_summary(fun=mean, geom="line", linetype="dashed", position=pd) +
+  theme_minimal() +
+  facet_wrap(~ gen) +
+  labs(x="Fertillizer Level", y="Average Yield", title="Yield by Fertilizer & Management Levels",
+       subtitle = "For the 3 Rice Varieties", color="Management")
+
+
+```
+
+
+
+
+# Model
+
+```{r fit-model}
+
+# fit mixed model --------------------------------------------------------------
+fit <- lmer(yield ~ nitro * management * gen +   # main effects and interactions
+              (1|rep) +                          # block random effect
+              (1|rep:nitro) +                    # whole plot random effect
+              (1|rep:nitro:management),          # sub-plot random effect
+            data = df)
+
+isSingular(fit)  # Check singularity
+VarCorr(fit)     # Check random effect variances
+
+
+
+# refit with blocks as a fixed effect ------------------------------------------
+fit2 <- lmer(yield ~ rep + nitro * management * gen +   # main effects and interactions
+                  (1 | rep:nitro) +                     # whole plot random effect
+                  (1 | rep:nitro:management),           # sub-plot random effect     
+                data = df)
+
+isSingular(fit2)   # Check singularity
+VarCorr(fit2)      # Check random effect variances
+
+# refit with blocks fixed and no sub-plot random effect ------------------------
+fit3 <- lmer(yield ~ rep + nitro * management * gen +   # main effects and interactions
+                  (1 | rep:nitro),                      # whole plot random effect    
+                data = df)
+
+isSingular(fit3)   # Check singularity
+VarCorr(fit3)      # Check random effect variances
+
+
+# compare model emmeans and CI's -----------------------------------------------
+head(emmeans(fit, ~ management*nitro*gen))
+head(emmeans(fit2, ~ management*nitro*gen))
+head(emmeans(fit3, ~ management*nitro*gen))
+```
+
+## Check Model Assumptions
+
+```{r assumptions}
+
+plot(fit3)
+
+# Get Residuals & Random Effects -----------------------------------------------
+# Residuals (including block, sub-plot, and sub-sub-plot random effects)
+res <- residuals(fit3)
+
+# Whole-Plot Random Effect
+re <- ranef(fit3)$`rep:nitro`[, 1]
+names(re) <- rownames(ranef(fit3)$`rep:nitro`)
+wp_group <- interaction(df$rep, df$nitro, drop = TRUE, sep=":")
+
+# Whole-Plot Residuals
+res_wp <- res + re[as.character(wp_group)]
+
+
+
+# Test for Normality -----------------------------------------------------------
+# Whole-Plot Residuals
+hist(res_wp, main="Whole-Plot Residuals")
+qqnorm(res_wp, main="Normal Q-Q Plot (Whole-Plot)"); qqline(res_wp)
+shapiro.test(res_wp)
+
+# Sub-Sub Plot Residuals
+hist(res, main="Sub-Sub-Plot Residuals")
+qqnorm(res, main="Normal Q-Q Plot (Sub-Sub-Plot)"); qqline(res)
+shapiro.test(res)
+
+# Whole-Plot Random Effects
+hist(re, main="(rep:nitro) Random Effects Distribution")
+qqnorm(re, main="Normal Q-Q Plot (rep:nitro)"); qqline(re)
+shapiro.test(re)
+
+
+
+#Test for Homogeneity of Variance ----------------------------------------------
+# Whole-Plot
+leveneTest(res_wp ~ df$nitro)
+
+ggplot() + geom_boxplot(aes(x=df$nitro, y=res_wp)) +
+  geom_hline(aes(yintercept=0), color='firebrick', linewidth = 1) +
+  theme_minimal() + labs(title="Residuals by Fertilizer Level", x="Fertilizer", y="Residuals")
+
+fit_wp  <- predict(fit3, re.form = ~ (1|rep:nitro))
+ggplot() + geom_point(aes(x=fit_wp, y=res_wp)) +
+  geom_hline(aes(yintercept=0), color='firebrick', linewidth=1) +
+  theme_minimal() + labs(title="Fitted vs. Residuals (Whole-Plot)")
+
+#Split-Split-Plot
+leveneTest(res ~ df$tmt)
+
+ggplot() + geom_boxplot(aes(x=df$tmt, y=res)) +
+  geom_hline(aes(yintercept=0), color='firebrick', linewidth = 1) +
+  theme_minimal() + labs(title="Residuals by Treatment", x="Treatment", y="Residuals")
+
+fit_ssp <- predict(fit3, re.form = NULL)
+ggplot() + geom_point(aes(x=fit_ssp, y=res)) +
+  geom_hline(aes(yintercept=0), color='firebrick', linewidth=1) +
+  theme_minimal() + labs(title="Fitted vs. Residuals (Sub-Sub-Plot)")
+
+# Independence of Residuals ----------------------------------------------------
+df$res <- res
+
+# field heatmap of residuals
+ggplot(df, aes(x = col, y = row, fill = res)) +
+  geom_tile(color = "white", linewidth = 0.3) +
+  scale_fill_viridis_c(name = "Residual", option = "plasma") +
+  scale_y_reverse() +   # plot row 1 at the top
+  coord_equal() +       # make each location square
+  labs(x = "Column", y = "Row", 
+       title = "Residuals Across Experimental Field") +
+  theme_minimal() + theme(panel.grid = element_blank())
+
+# residuals plotted in order by location
+plot(df$location,res, main="Residuals by Row.Col", 
+     xlab="Location (Row.Col)", ylab="Residual"); abline(h=0)
+
+
+# Test for remaining spatial dependence
+library(spdep)
+
+coords <- as.matrix(df[, c("col", "row")])
+
+# Identify plots that share an edge
+neighbors <- dnearneigh(coords, d1 = 0, d2 = 1.01)
+summary(neighbors)
+
+# Convert to row-standardized spatial weights
+weights <- nb2listw(neighbors, style = "W", zero.policy = TRUE)
+
+# Run Moran's I test on residuals
+moran.test(df$res, weights, zero.policy = TRUE)
+# Permutation test
+set.seed(123)
+moran.mc(df$res, weights, nsim = 9999, zero.policy = TRUE)
+```
+
+
+
+
+
+# Post-Hoc Tests
+
+## Overall Model Results
+
+```{r model-summary}
+joint_tests(fit3) 
+# significant: nitro, management, gen, nitro*gen
+# management*gen is borderline
+mod3 <- lmerTest::as_lmerModLmerTest(mod3)
+
+fit3.lmtest <- as_lmerModLmerTest(fit3)
+summary(fit3.lmtest)
+```
+
+## Which Nitrogen Level Produces the Highest Yield for Each Rice Variety?
+
+```{r nitro-gen}
+# Emmeans ----------------------------------------------------------------------
+emm_ng <- emmeans(fit3, ~ nitro | gen)
+summary(emm_ng)
+
+
+# Tukey pairwise mean differences ----------------------------------------------
+pairs(emm_ng, adjust = "tukey")
+# significantly different for V1: 0-80 (-1.3), 0-110 (-0.9), 50-80 (-1.1)
+# significantly different for V2: 0-80 (-1.4), 0-110 (-1.8), 0-140 (-2.1), 
+#       50-140 (-1.3)
+# significantly different for V3: 0-50 (-1.4), 0-80 (-2.1), 0-110 (-2.0), 
+#       0-140 (-2.1), 50-140 (-1.3) 
+
+
+
+# Plot estimates and CI's ------------------------------------------------------
+emm_ng_plot <- as.data.frame(confint(emm_ng))
+ggplot(emm_ng_plot, aes(x = nitro, y = emmean)) +
+  geom_point(size = 3) +
+  geom_errorbar(aes(ymin = lower.CL, ymax = upper.CL), width = 0.15) +
+  facet_wrap(~ gen) +
+  labs(x = "Nitrogen Level (kg/ha)", y = "Estimated Mean Yield",
+       title = "Effect of Nitrogen on Rice Yield", subtitle = "by Rice Variety") +
+  theme_minimal()
+
+# Nitrogen as continuous w/ polynomial contrast --------------------------------
+poly_ng <- contrast(emm_ng, method = "poly", 
+                    scores = c(0, 50, 80, 110, 140), max.degree = 2)
+
+summary(poly_ng, infer = c(TRUE, TRUE))
+
+# Plot polynomial curves -------------------------------------------------------
+
+emm_pts <- as.data.frame(emmeans(fit3, ~ nitro | gen))
+emm_pts$nitro <- as.numeric(as.character(emm_pts$nitro))
+
+# Continuous quadratic model
+df$nitro_num <- as.numeric(as.character(df$nitro))
+mod_quad <- lmer(yield ~ rep + poly(nitro_num, 2, raw = TRUE) * management * gen + (1 | rep:nitro_num),
+  data = df)
+
+# smooth emm predictions across continuous values
+nitro_grid <- seq(0, 140, by = 2)
+emm_curve <- as.data.frame(emmeans(mod_quad, ~ nitro_num | gen, at = list(nitro_num = nitro_grid)))
+
+# Plot
+ggplot() +
+  # Continuous curve & CI ribbon
+  geom_line(data = emm_curve, 
+            aes(x = nitro_num, y = emmean, color = gen), linewidth = 1) +
+  geom_ribbon(data = emm_curve, 
+              aes(x = nitro_num, ymin = lower.CL, ymax = upper.CL, fill = gen),
+              alpha = 0.18) +
+  # Discrete points & CI error bars
+  geom_point(data = emm_pts, aes(x = nitro, y = emmean, color = gen), size = 2.8) +
+  geom_errorbar(data = emm_pts, 
+                aes(x = nitro, ymin = lower.CL, ymax = upper.CL, color = gen),
+                width = 3, linewidth = 0.6) +
+  scale_x_continuous(breaks = c(0, 50, 80, 110, 140)) +
+  labs(title = "Effect of Nitrogen on Rice Yield", subtitle = "by Rice Variety",
+    x = "Nitrogen (kg/ha)", y = "Estimated Mean Yield",  
+    color = "Variety", fill = "Variety") +
+  theme_minimal() +
+  theme(legend.position = "bottom", panel.grid.minor = element_blank())
+
+```
+
+The effect of fertilizer nitrogen levels on yield clearly differs by rice variety.
+
+For Variety 1, there is a significant increase in yield between 50 and 80 kg/ha. Beyond 80 kg/ha, we actually see a decreasing trend in yield (though not significantly different from 80 kg/ha). The polynomial contrast is statistically significant (p=0.003) with a negative estimate, confirming the decreasing yields. For Variety 1, 80 kg/ha would be optimal.
+
+For Variety 2, there is not a significant increase in yield between any single nitrogen level increase, but we do see a significant increase from 0 to 80-140 kg/ha, and from 50 to 140 kg/ha. For Variety 3, there is a significant increase in yield from 0 to 50 kg/ha, and again between 50 to 140 kg/ha.
+
+For Varieties 2 and 3, the linear trend is statistically significant (p < 0.0001) with positive estimates, confirming that yield increases across all 5 nitrogen levels. 140 kg/ha would be optimal for these varieties, though there is not significant evidence that the average yield using 80 or 110 kg/ha is significantly different.
+
+
+## Which Management Level Produces the Highest Yield?
+
+```{r}
+emm_m <- emmeans(fit3, ~ management)
+pairs(emm_m, adjust="tukey")
+# significantly different: {1}, {2}, {3}
+
+summary(emm_m)
+
+emm_m_plot <- as.data.frame(confint(emm_m))
+
+ggplot(emm_m_plot, aes(x = management, y = emmean)) +
+  geom_point(size = 3) +
+  geom_errorbar(aes(ymin = lower.CL, ymax = upper.CL), width = 0.15) +
+  labs(x = "Management Level", y = "Estimated Mean Yield",
+       title = "Effect of Management Practice on Rice Yield") +
+  theme_minimal()
+```
+
+Each increase in management level produces a significant increase in yield. The best management level is level 3 ("Intensive") and the worst is level 1 ("Minimum").
+
+
+### Does the best management level depend on variety?
+
+```{r}
+# Estimated Mean Differences Between Management Levels for Each Rice Variety
+emm_mg <- emmeans(fit3, ~ management | gen)
+pairs(emm_mg, adjust = "tukey")
+# significantly different for V1: 1-2 (-0.6), 2-3 (-0.9), and 1-3 (-1.5)
+# significantly different for V2: 1-3 (-0.9) and 2-3 (-0.7)
+# significantly different for V3: 1-2 (-0.9), 2-3 (-0.8), and 1-3 (-1.8)
+
+summary(emm_mg)
+
+emm_mg_plot <- as.data.frame(confint(emm_mg))
+ggplot(emm_mg_plot, aes(x = management, y = emmean)) +
+  geom_point(size = 3) +
+  geom_errorbar(aes(ymin = lower.CL, ymax = upper.CL), width = 0.15) +
+  facet_wrap(~ gen) +
+  labs(x = "Management Level", y = "Estimated Mean Yield",
+       title = "Effect of Management Practice on Rice Yield", subtitle = "by Rice Variety") +
+  theme_minimal()
+```
+
+For Variety 2, there is not a significant difference in yield between management levels 1 and 2, but there is a significant increase for management level 3. 
+
+For Varieties 1 and 3, there is a significant increase in yield between each increase in management level.
+
+For all 3 varieties, the optimal management practice is level 3 ("Intensive").
+
+
+## Which Varieties Produce the Highest Yield at Each Fertilizer Level?
+
+```{r}
+# Estimated Mean Differences Between Varieties for Each Fertilizer Level
+emm_gn <- emmeans(fit3, ~ gen | nitro)
+summary(emm_gn)
+
+
+# Tukey pairwise test for differences in group means
+pairs(emm_gn, adjust = "tukey")
+# 0 kg/ha: V1-V3 (-2.0) and V2-V3 (-1.3)
+# 50 kg/ha: All
+# 80 kg/ha: All
+# 110 kg/ha: All
+# 140 kg/ha: All
+
+
+
+# Plot estimates and CI's
+emm_gn_plot <- as.data.frame(confint(emm_gn))
+ggplot(emm_gn_plot, aes(x = gen, y = emmean)) +
+  geom_point(size = 3) +
+  geom_errorbar(aes(ymin = lower.CL, ymax = upper.CL), width = 0.15) +
+  facet_wrap(~ nitro) +
+  labs(x = "Variety", y = "Estimated Mean Yield",
+       title = "Effect of Rice Variety on Yield", subtitle = "by Nitrogen Level (kg/ha)") +
+  theme_minimal()
+```
+
+There is a significant increase in yield between V1-V2 and V2-V3 (and V1-V3) at all levels of nitrogen, except at 0 kg/ha where there was not a significant difference between Variety 1 and Variety 2. 
+
+
+## What is the Best Fertilizer x Management Combination for Each Variety?
+
+```{r}
+# Estimated Mean Differences Between Varieties for Each Fertilizer Level
+emm <- emmeans(fit3, ~ nitro*management | gen)
+summary(emm)
+
+emm2 <- emmeans(fit3, ~ gen | nitro*management)
+summary(emm2)
+
+pairs(emm2, adjust = "tukey")
+
+# Plot estimates and CI's
+emm_plot <- as.data.frame(confint(emm))
+ggplot(emm_plot, aes(x = nitro, color=management, group=management, y = emmean)) +
+  geom_point(size = 3) +
+  geom_errorbar(aes(ymin = lower.CL, ymax = upper.CL), width = 0.15) +
+  facet_wrap(~ gen) +
+  labs(x = "Nitrogen Level (kg/ha)", y = "Estimated Mean Yield",
+       title = "Effect of Rice Variety, Fertilizer, and Management Practices on Yield") +
+  theme_minimal()
+
+# Plot with Nitrogen Curves & CI Ribbons ---------------------------------------
+
+#Discrete EMM
+emm_pts_mgmt <- as.data.frame(emmeans(fit3, ~ nitro | gen * management))
+emm_pts_mgmt$nitro_num <- as.numeric(as.character(emm_pts_mgmt$nitro))
+
+# Continuous EMM
+nitro_grid <- seq(0, 140, by = 2)
+emm_curve_mgmt <- as.data.frame(emmeans(mod_quad, ~ nitro_num | gen * management, 
+                                        at = list(nitro_num = nitro_grid)))
+
+ggplot() +
+  # Continuous curve & CI ribbon
+  geom_line(data = emm_curve_mgmt, 
+            aes(x = nitro_num, y = emmean, color = gen), linewidth = 1) +
+  geom_ribbon(data = emm_curve_mgmt,
+              aes(x = nitro_num, ymin = lower.CL, ymax = upper.CL, fill = gen),
+              alpha = 0.18) +
+  # Discrete points & CI error bars
+  geom_errorbar(data = emm_pts_mgmt,
+                aes(x = nitro_num, ymin = lower.CL, ymax = upper.CL, color = gen),
+                width = 4, linewidth = 0.6) +
+  geom_point(data = emm_pts_mgmt,
+             aes(x = nitro_num, y = emmean, color = gen), size = 2.5) +
+  facet_wrap(~ management, nrow = 1) +
+  scale_x_continuous(breaks = c(0, 50, 80, 110, 140)) +
+  labs(title = "Effect of Nitrogen on Rice Yield", 
+       subtitle = " by Variety and Management Practice",
+       x = "Nitrogen (kg/ha)", y = "Estimated Mean Yield (t/ha)",
+       color = "Variety", fill = "Variety") +
+  theme_minimal() +
+  theme(legend.position = "bottom", panel.grid.minor = element_blank(),
+        strip.text = element_text(face = "bold", size = 11))
+
+```
+
+Variety 1: 
+Best: 80-3, 110-3, 140-3 (not significantly different, p-value > 0.99)
+Worst: 0-1, 140-1, 50-1  (not significantly different, p-value > 0.99)
+
+Variety 2:
+Best: 140-3, 110-3, 80-3 (not significantly different, p-value > 0.99)
+Worst: 0-2, 0-1, 0-3 (significant difference between levels 1-3 (p=0.0096), but not between levels 1-2 or 2-3)
+
+Variety 3: 
+Best: 140-3, 140-2, 110-3 (not significantly different, p-value > 0.99)
+Worst: 0-1, 0-2, 50-1 (not significantly different, p-value > 0.99)
+
+Conclusions: 
+For All 3 varieties, The highest management level and highest nitrogen levels (80-140) are associated with the highest yield. Management practice is the most important factor in rice yield, while fertilizer has diminishing returns past 80 kg/ha of nitrogen. 
+Variety 3 produces significantly more rice than Variety 1 across all fertilizer and management combinations. It also produces significantly more rice than Variety 2 across all combinations except Nitrogen levels 0, 50, and 110 under Minimum management practices. 
+Variety 2 produces significantly more than Variety 1 at 7 out of the 15 fertilizer and management combinations.
+
+
+# Sensitivity Test - Dunnett's Test (Comparison Against a Control)
+
+```{r dunnett}
+# Verify that levels increase in order from 0-140 (nitro) and from 1-3 (management)
+levels(df$nitro)       
+levels(df$management)  
+
+# Indices of control levels
+ref_nitro <- which(levels(df$nitro) == "0")
+ref_mgmt  <- which(levels(df$management) == "1")
+
+# One-sided Dunnett tests (test for increase in yield)
+dunnett_ng <- contrast(emm_ng, method = "trt.vs.ctrl", ref = ref_nitro)
+summary(dunnett_ng, side = ">", adjust="mvt", by=NULL, infer = c(TRUE, TRUE))
+
+dunnett_m <- contrast(emm_m, method = "trt.vs.ctrl", ref = ref_mgmt)
+summary(dunnett_m, side = ">", adjust="mvt", by=NULL, infer = c(TRUE, TRUE))
+
+
+```
+
